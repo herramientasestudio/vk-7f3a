@@ -28,6 +28,13 @@
   .aviso .texto{line-height:1.45}
   .aviso .meta{font-size:11.5px;color:var(--muted);margin-top:4px}
   .aviso .acciones{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+  .aviso{position:relative}
+  .aviso .sel{display:flex;gap:8px;align-items:flex-start}
+  .aviso .sel input{margin-top:3px;width:17px;height:17px;flex:none;cursor:pointer}
+  .aviso .sel .cuerpo{flex:1;min-width:0}
+  #barra{position:sticky;top:0;z-index:5;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  #barra label{font:600 13px Inter,sans-serif;display:flex;gap:6px;align-items:center;cursor:pointer}
+  #barra .cuenta{font-size:12.5px;color:var(--muted);margin-left:auto}
   .vacio{text-align:center;color:var(--muted);padding:40px 10px}
   .tabs{display:flex;gap:6px;margin-bottom:12px}
   .tab{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 14px;font:600 13px Inter,sans-serif;cursor:pointer;color:var(--navy)}
@@ -78,6 +85,7 @@
   var primeraCarga = true;
   var agenteNombre = leer('agente') || 'Avisos Kern';
   var ultimos = [];
+  var sel = {};
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (ch) {
@@ -147,17 +155,38 @@
   }
 
   // ---- Pantalla ----
+  function cantSel() { return Object.keys(sel).length; }
+  function pintarBarra() {
+    var n = cantSel();
+    var barra = document.getElementById('barra');
+    if (!barra) return;
+    var todos = document.getElementById('selTodos');
+    todos.checked = n > 0 && n === ultimos.length;
+    document.getElementById('cuentaSel').textContent = n ? n + ' seleccionado' + (n === 1 ? '' : 's') : 'Tildá los avisos que quieras resolver';
+    ['btnHechos', 'btnManana'].forEach(function (id) { document.getElementById(id).disabled = !n; });
+    document.getElementById('btnHechos').textContent = n ? 'Listo ✓ (' + n + ')' : 'Listo ✓';
+    document.getElementById('btnManana').textContent = n ? 'Mañana (' + n + ')' : 'Mañana';
+  }
+
   function pintar(avisos) {
     ultimos = avisos;
+    var presentes = {};
+    avisos.forEach(function (a) { presentes[a.clave] = true; });
+    Object.keys(sel).forEach(function (k) { if (!presentes[k]) delete sel[k]; });
     document.title = (avisos.length ? '(' + avisos.length + ') ' : '') + (agenteNombre);
     if (!avisos.length) {
       elLista.innerHTML = '<div class="vacio">No tenés avisos pendientes. ✔</div>';
       return;
     }
-    elLista.innerHTML = avisos.map(function (a, i) {
+    var barra = '<div id="barra"><label><input type="checkbox" id="selTodos"> Todos</label>' +
+      '<button class="btn navy chico" id="btnHechos" disabled>Listo ✓</button>' +
+      '<button class="btn borde chico" id="btnManana" disabled>Mañana</button>' +
+      '<span class="cuenta" id="cuentaSel"></span></div>';
+    elLista.innerHTML = barra + avisos.map(function (a, i) {
       var cuando = '';
       try { cuando = new Date(a.creado).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (e) {}
       return '<div class="aviso ' + (a.urgencia === 'alta' ? 'alta' : '') + '">' +
+        '<div class="sel"><input type="checkbox" class="chk" data-i="' + i + '"' + (sel[a.clave] ? ' checked' : '') + '><div class="cuerpo">' +
         '<h3>' + esc(a.titulo) + '</h3>' +
         '<div class="texto">' + esc(a.texto) + '</div>' +
         '<div class="meta">' + esc(a.fuente) + (cuando ? ' · ' + esc(cuando) : '') + '</div>' +
@@ -165,11 +194,50 @@
           '<button class="btn navy chico" data-i="' + i + '" data-a="hecho">Listo ✓</button>' +
           '<button class="btn borde chico" data-i="' + i + '" data-a="posponer">Mañana</button>' +
           (a.link ? '<a class="btn borde chico" style="text-decoration:none" target="_blank" rel="noopener" href="' + esc(a.link) + '">Abrir herramienta</a>' : '') +
-        '</div></div>';
+        '</div></div></div></div>';
     }).join('');
+    pintarBarra();
   }
 
+  function enviarVarios(accion) {
+    var claves = Object.keys(sel);
+    if (!claves.length) return;
+    var btns = ['btnHechos', 'btnManana'].map(function (id) { return document.getElementById(id); });
+    btns.forEach(function (b) { b.disabled = true; });
+    var lotes = [];
+    for (var i = 0; i < claves.length; i += 8) lotes.push(claves.slice(i, i + 8));
+    var seq = Promise.resolve();
+    lotes.forEach(function (lote) {
+      seq = seq.then(function () { return api({ accion: accion, claves: JSON.stringify(lote) }); }).then(function (r) {
+        if (r && r.ok === false) throw new Error(r.error || 'Error');
+        lote.forEach(function (k) { delete sel[k]; });
+      });
+    });
+    seq.then(function () { return cargar(); }).catch(function (err) {
+      elEstado.className = 'error';
+      elEstado.textContent = 'No pude actualizar (' + (err.message || 'sin conexión') + ').';
+      cargar();
+    });
+  }
+
+  elLista.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t.id === 'selTodos') {
+      sel = {};
+      if (t.checked) ultimos.forEach(function (a) { sel[a.clave] = true; });
+      Array.prototype.forEach.call(elLista.querySelectorAll('.chk'), function (x) { x.checked = t.checked; });
+      pintarBarra();
+    } else if (t.classList && t.classList.contains('chk')) {
+      var aviso = ultimos[Number(t.getAttribute('data-i'))];
+      if (!aviso) return;
+      if (t.checked) sel[aviso.clave] = true; else delete sel[aviso.clave];
+      pintarBarra();
+    }
+  });
+
   elLista.addEventListener('click', function (ev) {
+    if (ev.target.id === 'btnHechos') { enviarVarios('hechos'); return; }
+    if (ev.target.id === 'btnManana') { enviarVarios('posponerVarios'); return; }
     var b = ev.target.closest('button[data-a]');
     if (!b) return;
     var aviso = ultimos[Number(b.getAttribute('data-i'))];
