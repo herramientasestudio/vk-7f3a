@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avisos Kern</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--navy:#1B2A4D;--gold:#C9A227;--bg:#F0F3F8;--line:#DCE2EE;--muted:#6B7690;--red:#B3382C;--redbg:#FBEDEB;--blue:#2B5FA8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);font-family:Inter,system-ui,sans-serif;color:#1d2433;font-size:14px}
+  header{background:var(--navy);color:#fff;padding:16px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  header small{display:block;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#aeb8d0;margin-bottom:3px}
+  header h1{margin:0;font:700 19px 'Plus Jakarta Sans',Inter,sans-serif}
+  #estado{font-size:12px;color:#c9d2e6;text-align:right}
+  #estado.error{color:#ffb4aa}
+  main{max-width:760px;margin:0 auto;padding:18px}
+  .banner{background:#fff;border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;padding:12px 14px;margin-bottom:14px;line-height:1.5}
+  .banner.denegado{border-left-color:var(--red);background:var(--redbg)}
+  .btn{border:0;border-radius:8px;padding:8px 13px;font:600 13px Inter,sans-serif;cursor:pointer}
+  .oro{background:var(--gold);color:var(--navy)}
+  .borde{background:#fff;border:1px solid var(--line);color:var(--navy)}
+  .navy{background:var(--navy);color:#fff}
+  .btn.chico{padding:5px 10px;font-size:12px}
+  .aviso{background:#fff;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:10px;padding:12px 14px;margin-bottom:9px}
+  .aviso.alta{border-left-color:var(--red);background:var(--redbg)}
+  .aviso h3{margin:0 0 3px;font-size:14px}
+  .aviso .texto{line-height:1.45}
+  .aviso .meta{font-size:11.5px;color:var(--muted);margin-top:4px}
+  .aviso .acciones{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+  .vacio{text-align:center;color:var(--muted);padding:40px 10px}
+  .tabs{display:flex;gap:6px;margin-bottom:12px}
+  .tab{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 14px;font:600 13px Inter,sans-serif;cursor:pointer;color:var(--navy)}
+  .tab.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+  .persona{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:9px}
+  .persona h3{margin:0 0 4px;font-size:15px;font-family:'Plus Jakarta Sans',Inter,sans-serif}
+  .persona .fila{font-size:12.5px;color:#39425a;line-height:1.6}
+  .persona .alerta{color:var(--red);font-weight:600}
+  .persona details{margin-top:6px;font-size:12.5px}
+  .persona summary{cursor:pointer;color:var(--navy);font-weight:600}
+  .persona li{margin:4px 0;line-height:1.4}
+  .persona ul{padding-left:18px;margin:6px 0 0}
+  .pie{font-size:11.5px;color:var(--muted);text-align:center;margin-top:18px}
+</style>
+</head>
+<body>
+<header>
+  <div><small>Estudio Kern</small><h1 id="titulo">Avisos Kern</h1></div>
+  <div id="estado">Conectando…</div>
+</header>
+<main>
+  <div id="tabs" class="tabs" style="display:none">
+    <button class="tab on" id="tabMios">Mis avisos</button>
+    <button class="tab" id="tabEquipo">Equipo</button>
+  </div>
+  <div id="permiso"></div>
+  <div id="lista"></div>
+  <div id="equipo" style="display:none"></div>
+  <div class="pie">Esta pestaña revisa los avisos cada minuto. Dejala fijada en Chrome.</div>
+</main>
+
+<script>
+(function () {
+  var PREF = 'avisosKern_';
+  function guardar(k, v) { try { localStorage.setItem(PREF + k, v); return true; } catch (e) { return false; } }
+  function leer(k) { try { return localStorage.getItem(PREF + k); } catch (e) { return null; } }
+
+  // El link personal trae ?u=...&c=...: se guardan y se sacan de la barra de direcciones.
+  var qs = new URLSearchParams(location.search);
+  var u = qs.get('u'), c = qs.get('c');
+  if (u && c && guardar('u', u) && guardar('c', c)) history.replaceState(null, '', location.pathname);
+  u = u || leer('u');
+  c = c || leer('c');
+
+  var elLista = document.getElementById('lista');
+  var elEstado = document.getElementById('estado');
+  var elPermiso = document.getElementById('permiso');
+  var primeraCarga = true;
+  var agenteNombre = leer('agente') || 'Avisos Kern';
+  var ultimos = [];
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  if (!u || !c) {
+    elEstado.textContent = 'Link incompleto';
+    elLista.innerHTML = '<div class="vacio">Abrí esta página desde tu link personal. Si no lo tenés, pedíselo a Noelia.</div>';
+    return;
+  }
+
+  function api(params) {
+    var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+    var url = c + (c.indexOf('?') < 0 ? '?' : '&') + 'u=' + encodeURIComponent(u) + (q ? '&' + q : '');
+    return fetch(url).then(function (r) { return r.json(); });
+  }
+
+  // ---- Permiso de notificaciones ----
+  function pintarPermiso() {
+    if (!('Notification' in window)) {
+      elPermiso.innerHTML = '<div class="banner denegado">Este navegador no admite notificaciones. Usá Chrome.</div>';
+      return;
+    }
+    if (Notification.permission === 'default') {
+      elPermiso.innerHTML = '<div class="banner"><b>Activá las notificaciones</b> para que te avise aunque estés en otra ventana.<br><br><button class="btn oro" id="btnPermiso">Activar notificaciones</button></div>';
+      document.getElementById('btnPermiso').onclick = function () {
+        Notification.requestPermission().then(pintarPermiso);
+      };
+    } else if (Notification.permission === 'denied') {
+      elPermiso.innerHTML = '<div class="banner denegado"><b>Chrome tiene bloqueadas las notificaciones de este sitio.</b><br>Hacé clic en el candado, a la izquierda de la dirección, entrá a Configuración del sitio y poné Notificaciones en "Permitir". Después recargá la página.</div>';
+    } else {
+      elPermiso.innerHTML = '<div class="banner" style="border-left-color:#2F7D5B">Notificaciones activadas. <button class="btn borde chico" id="btnPrueba">Probar notificación</button></div>';
+      document.getElementById('btnPrueba').onclick = function () {
+        new Notification((agenteNombre), { body: 'Si ves este cartel, las notificaciones funcionan.' });
+      };
+    }
+  }
+
+  // ---- Avisos ya notificados ----
+  function vistos() { try { return JSON.parse(leer('vistos') || '[]'); } catch (e) { return []; } }
+  function guardarVistos(lista) { guardar('vistos', JSON.stringify(lista.slice(-600))); }
+
+  function sonido() {
+    try {
+      var A = window.AudioContext || window.webkitAudioContext;
+      var x = new A(), o = x.createOscillator(), g = x.createGain();
+      o.connect(g); g.connect(x.destination);
+      o.frequency.value = 880; g.gain.value = 0.05;
+      o.start(); o.stop(x.currentTime + 0.18);
+    } catch (e) {}
+  }
+
+  function notificar(nuevos) {
+    if (!nuevos.length) return;
+    sonido();
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (nuevos.length > 3) {
+      new Notification((agenteNombre), { body: 'Tenés ' + nuevos.length + ' avisos nuevos', tag: 'resumen' });
+      return;
+    }
+    nuevos.forEach(function (a) {
+      var n = new Notification(a.titulo, { body: a.texto, tag: a.id, requireInteraction: a.urgencia === 'alta' });
+      n.onclick = function () { window.focus(); n.close(); };
+    });
+  }
+
+  // ---- Pantalla ----
+  function pintar(avisos) {
+    ultimos = avisos;
+    document.title = (avisos.length ? '(' + avisos.length + ') ' : '') + (agenteNombre);
+    if (!avisos.length) {
+      elLista.innerHTML = '<div class="vacio">No tenés avisos pendientes. ✔</div>';
+      return;
+    }
+    elLista.innerHTML = avisos.map(function (a, i) {
+      var cuando = '';
+      try { cuando = new Date(a.creado).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (e) {}
+      return '<div class="aviso ' + (a.urgencia === 'alta' ? 'alta' : '') + '">' +
+        '<h3>' + esc(a.titulo) + '</h3>' +
+        '<div class="texto">' + esc(a.texto) + '</div>' +
+        '<div class="meta">' + esc(a.fuente) + (cuando ? ' · ' + esc(cuando) : '') + '</div>' +
+        '<div class="acciones">' +
+          '<button class="btn navy chico" data-i="' + i + '" data-a="hecho">Listo ✓</button>' +
+          '<button class="btn borde chico" data-i="' + i + '" data-a="posponer">Mañana</button>' +
+          (a.link ? '<a class="btn borde chico" style="text-decoration:none" target="_blank" rel="noopener" href="' + esc(a.link) + '">Abrir herramienta</a>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+
+  elLista.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-a]');
+    if (!b) return;
+    var aviso = ultimos[Number(b.getAttribute('data-i'))];
+    if (!aviso) return;
+    b.disabled = true;
+    api({ accion: b.getAttribute('data-a'), clave: aviso.clave }).then(function () { cargar(); }).catch(function () { b.disabled = false; });
+  });
+
+  // ---- Vista del equipo (solo para administradores) ----
+  var enEquipo = false;
+  var elEquipo = document.getElementById('equipo');
+  function fh(iso) {
+    if (!iso) return 'nunca';
+    var d = new Date(iso), hoy = new Date();
+    var hh = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === hoy.toDateString() ? 'hoy ' + hh : d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) + ' ' + hh;
+  }
+  function esHoyIso(iso) { return !!iso && new Date(iso).toDateString() === new Date().toDateString(); }
+  function pintarEquipo(eq) {
+    elEquipo.innerHTML = eq.map(function (c) {
+      var activaHoy = esHoyIso(c.ultimaVisible);
+      var items = c.avisos.map(function (a) {
+        var estado = a.estado === 'hecho' ? '✔ resuelto ' + fh(a.resueltoEn)
+          : a.estado === 'pospuesto' ? '⏳ pospuesto' + (a.pospuestoHasta ? ' hasta ' + esc(a.pospuestoHasta) : '')
+          : (a.vistoEn ? '👁 le llegó ' + fh(a.vistoEn) : '⚠ todavía no le llegó');
+        return '<li>' + (a.urgencia === 'alta' ? '<b>[Urgente]</b> ' : '') + esc(a.titulo) + ': ' + esc(a.texto) + ' <i>(' + estado + ')</i></li>';
+      }).join('');
+      return '<div class="persona"><h3>' + esc(c.persona) + '</h3>' +
+        '<div class="fila ' + (activaHoy ? '' : 'alerta') + '">Pestaña a la vista por última vez: ' + fh(c.ultimaVisible) + (activaHoy ? '' : ' · sin actividad hoy') + '</div>' +
+        '<div class="fila">Última consulta: ' + fh(c.ultimaConexion) + '</div>' +
+        '<div class="fila">Hoy: recibió ' + c.recibidosHoy + ' · resolvió ' + c.hechosHoy + ' · pospuso ' + c.pospuestosHoy + '</div>' +
+        '<div class="fila">Pendientes: <b>' + c.pendientes + '</b>' + (c.sinVer ? ' · <span class="alerta">' + c.sinVer + ' sin llegar a la pantalla</span>' : '') + '</div>' +
+        (items ? '<details><summary>Ver avisos (' + c.avisos.length + ')</summary><ul>' + items + '</ul></details>' : '') + '</div>';
+    }).join('') || '<div class="vacio">Sin datos todavía.</div>';
+  }
+  function cargarEquipo() {
+    return api({ accion: 'equipo' }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || 'Error');
+      pintarEquipo(r.equipo);
+    });
+  }
+  function mostrar(equipo) {
+    enEquipo = equipo;
+    document.getElementById('tabMios').className = 'tab' + (equipo ? '' : ' on');
+    document.getElementById('tabEquipo').className = 'tab' + (equipo ? ' on' : '');
+    elLista.style.display = equipo ? 'none' : '';
+    elPermiso.style.display = equipo ? 'none' : '';
+    elEquipo.style.display = equipo ? '' : 'none';
+    if (equipo) cargarEquipo().catch(function () {});
+  }
+  document.getElementById('tabMios').onclick = function () { mostrar(false); };
+  document.getElementById('tabEquipo').onclick = function () { mostrar(true); };
+
+  function hora() { return new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
+
+  function cargar() {
+    return api({ v: document.hidden ? '0' : '1' }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || 'Error');
+      document.getElementById('titulo').textContent = (r.agente || 'Avisos Kern') + ' · ' + r.persona; agenteNombre = r.agente || agenteNombre; guardar('agente', agenteNombre);
+      document.getElementById('tabs').style.display = r.admin ? '' : 'none';
+      if (enEquipo) cargarEquipo().catch(function () {});
+      var yaVistos = vistos();
+      var nuevos = r.avisos.filter(function (a) { return yaVistos.indexOf(a.id) < 0; });
+      notificar(nuevos);
+      guardarVistos(yaVistos.concat(nuevos.map(function (a) { return a.id; })));
+      pintar(r.avisos);
+      elEstado.className = '';
+      elEstado.textContent = 'Última revisión ' + hora();
+      primeraCarga = false;
+    }).catch(function (err) {
+      elEstado.className = 'error';
+      elEstado.textContent = 'No pude consultar (' + (err.message || 'sin conexión') + '). Reintento en 1 minuto.';
+    });
+  }
+
+  pintarPermiso();
+  cargar();
+  setInterval(cargar, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) cargar(); });
+})();
+</script>
+</body>
+</html>
